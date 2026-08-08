@@ -1,0 +1,113 @@
+{
+  "name": "antigravity-limit-tracker",
+  "publisher": "nasir",
+  "displayName": "Antigravity Limit Tracker",
+  "description": "Track your Antigravity AI model quota limits, usage, and reset times with live status bar updates, countdown timers, and reset notifications.",
+  "version": "0.0.2",
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "antigravity-ai-quota.showQuotaStatus",
+        "title": "AI Quota: Show Status"
+      },
+      {
+        "command": "antigravity-ai-quota.setToken",
+        "title": "AI Quota: Add Account"
+      },
+      {
+        "command": "antigravity-ai-quota.markQuotaHit",
+        "title": "AI Quota: Mark Quota Hit"
+      },
+      {
+        "command": "antigravity-ai-quota.simulateRequest",
+        "title": "AI Quota: Simulate Quota Hit (Test)"
+      },
+      {
+        "command": "antigravity-ai-quota.clearState",
+        "title": "AI Quota: Clear All Accounts"
+      },
+      {
+        "command": "antigravity-ai-quota.deleteAccount",
+        "title": "Remove Account",
+        "icon": "$(trash)"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "ai-quota-sidebar",
+          "title": "AI Quotas",
+          "icon": "resources/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "ai-quota-sidebar": [
+        {
+          "id": "ai-quota-accounts",
+          "name": "My Accounts",
+          "icon": "resources/icon.svg"
+        }
+      ]
+    },
+    "menus": {
+      "view/item/context": [
+        {
+          "command": "antigravity-ai-quota.deleteAccount",
+          "when": "view == ai-quota-accounts && viewItem == prevAccount",
+          "group": "inline@1"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run package",
+    "compile": "npm run check-types && npm run lint && node esbuild.js",
+    "watch": "npm-run-all -p watch:*",
+    "watch:esbuild": "node esbuild.js --watch",
+    "watch:tsc": "tsc --noEmit --watch --project tsconfig.json",
+    "package": "npm run check-types && npm run lint && node esbuild.js --production",
+    "compile-tests": "tsc -p . --outDir out",
+    "watch-tests": "tsc -p . -w --outDir out",
+    "pretest": "npm run compile-tests && npm run compile && npm run lint",
+    "check-types": "tsc --noEmit",
+    "lint": "eslint src",
+    "test": "vscode-test"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.100.0",
+    "@types/mocha": "^10.0.10",
+    "@types/node": "24.x",
+    "typescript-eslint": "^8.61.1",
+    "eslint": "^10.5.0",
+    "esbuild": "^0.28.1",
+    "npm-run-all": "^4.1.5",
+    "typescript": "^6.0.3",
+    "@vscode/test-cli": "^0.0.15",
+    "@vscode/test-electron": "^3.0.0"
+  },
+  "overrides": {
+    "diff": "^8.0.4",
+    "serialize-javascript": "^7.0.6"
+  },
+  "icon": "resources/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nasirktk/antigravity-limit-tracker.git"
+  },
+  "bugs": {
+    "url": "https://github.com/nasirktk/antigravity-limit-tracker/issues"
+  },
+  "homepage": "https://github.com/nasirktk/antigravity-limit-tracker#readme",
+  "license": "MIT"
+}
