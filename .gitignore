@@ -5,3 +5,8 @@ node_modules
 *.vsix
 state.vscdb
 state.vscdb-journal
+image.png
+PUBLISHING.md
+vsc-extension-quickstart.md
+.vscode-test.mjs
+
