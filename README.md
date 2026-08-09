@@ -4,7 +4,14 @@
 
 ---
 
+<<<<<<< HEAD
 ## Features
+=======
+## Antigravity Limit Tracker in action
+
+> <img width="450" height="418" alt="image" src="https://github.com/user-attachments/assets/bbd9742a-b812-4b2e-aae9-d6cbb3cea3c8" />
+
+>>>>>>> 8584da5697e8daf3c07bf46ecfdf303394d56529
 
 Hover for a rich Markdown tooltip with per-pool progress bars, model breakdown, and reset timers. Click for a quick-access options menu.
 
@@ -50,8 +57,13 @@ Each model pool gets a health indicator directly in the status bar:
 
 | Icon | Status | Remaining |
 |------|--------|-----------|
+<<<<<<< HEAD
 | ✅️ | Healthy | > 50% |
 | 🔥 | Low | 20% – 50% |
+=======
+| ✅ | Healthy | > 50% |
+| 🟡 | Low | 20% – 50% |
+>>>>>>> 8584da5697e8daf3c07bf46ecfdf303394d56529
 | 🔴 | Critical | < 20% |
 | ⛔ | Exhausted | 0% (countdown to reset) |
 
