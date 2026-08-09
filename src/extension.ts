@@ -122,14 +122,14 @@ function stopPolling() {
     if (pollingTimer) { clearInterval(pollingTimer); pollingTimer = undefined; }
 }
 
-async function poll(ctx: vscode.ExtensionContext, tree: AccountTreeProvider) {
+async function poll(ctx: vscode.ExtensionContext, tree: AccountTreeProvider, forceActive?: boolean) {
     if (!processInfo) { await detectProcess(); }
     if (!processInfo) { renderStatusBar(ctx); return; }
 
     try {
         const data = await fetchUserStatus(processInfo.port, processInfo.csrfToken);
         lastPollTime = Date.now();
-        await mergeApiData(ctx, data);
+        await mergeApiData(ctx, data, forceActive);
         checkResets(ctx, tree);
         tree.refresh();
         renderStatusBar(ctx);
@@ -141,7 +141,7 @@ async function poll(ctx: vscode.ExtensionContext, tree: AccountTreeProvider) {
 
 // ── API merge ─────────────────────────────────────────────────────────────────
 
-async function mergeApiData(ctx: vscode.ExtensionContext, data: any) {
+async function mergeApiData(ctx: vscode.ExtensionContext, data: any, forceActive?: boolean) {
     const userStatus = data?.userStatus;
     if (!userStatus) { return; }
 
@@ -150,17 +150,15 @@ async function mergeApiData(ctx: vscode.ExtensionContext, data: any) {
 
     let accounts: Account[] = ctx.globalState.get('ai_accounts') || [];
 
-    // Mark all inactive, then set the current one active
-    accounts.forEach(a => { a.isActive = false; });
-
     let account = accounts.find(a => a.email === email);
     if (!account) {
         account = { id: `acct_${Date.now()}`, email, isActive: true, pools: [], lastSeen: Date.now() };
         accounts.push(account);
     } else {
-        account.isActive = true;
         account.lastSeen = Date.now();
     }
+
+    accounts.forEach(a => { a.isActive = (a.email === email); });
 
     const rawModels: any[] = userStatus?.cascadeModelConfigData?.clientModelConfigs || [];
 
@@ -265,7 +263,7 @@ function renderStatusBar(ctx: vscode.ExtensionContext) {
     if (!active || active.pools.length === 0) {
         statusBarItem.text = processInfo ? '$(sync~spin) AI' : '$(debug-disconnect) AI';
         statusBarItem.backgroundColor = processInfo ? undefined : new vscode.ThemeColor('statusBarItem.errorBackground');
-        statusBarItem.tooltip = processInfo ? 'Antigravity Limit Tracker — loading…' : 'Antigravity Limit Tracker — not detected';
+        statusBarItem.tooltip = processInfo ? 'Quota Limit Tracker — loading…' : 'Quota Limit Tracker — not detected';
         return;
     }
 
@@ -275,7 +273,7 @@ function renderStatusBar(ctx: vscode.ExtensionContext) {
             const cd = (s.showResetInBar && pool.resetAt) ? ` ${formatCountdown(pool.resetAt)}` : '';
             return s.display === 'compact' ? `⛔${cd}` : `⛔ ${pool.label}${cd}`;
         }
-        const dot = pool.remainingPct > 50 ? '🟢' : pool.remainingPct > 20 ? '🟡' : '🔴';
+        const dot = pool.remainingPct > 50 ? '✅️' : pool.remainingPct > 20 ? '🔥' : '🔴';
         return s.display === 'compact' ? `${dot} ${pool.remainingPct}%` : `${dot} ${pool.label} ${pool.remainingPct}%`;
     });
     statusBarItem.text = segments.join('  ');
@@ -293,14 +291,14 @@ function renderStatusBar(ctx: vscode.ExtensionContext) {
     md.isTrusted = true;
 
     // Extension name header
-    md.appendMarkdown('### Antigravity Limit Tracker\n\n');
+    md.appendMarkdown('### Quota Limit Tracker\n\n');
     md.appendMarkdown(`**${active.email}**\n\n`);
     md.appendMarkdown('---\n\n');
 
     // Separate pools into Gemini and Claude/GPT groups
     const geminiPools = active.pools.filter(p => p.id === 'gemini' || p.id === 'all');
     const claudePools = active.pools.filter(p => p.id === 'claude_gpt');
-    const otherPools  = active.pools.filter(p => p.id !== 'gemini' && p.id !== 'all' && p.id !== 'claude_gpt');
+    const otherPools = active.pools.filter(p => p.id !== 'gemini' && p.id !== 'all' && p.id !== 'claude_gpt');
 
     const renderPoolMd = (pool: QuotaPool) => {
         if (pool.exhausted) {
@@ -308,7 +306,7 @@ function renderStatusBar(ctx: vscode.ExtensionContext) {
             const at = pool.resetAt ? new Date(pool.resetAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
             md.appendMarkdown(`⛔ **${pool.label}** — Limit hit, resets in **${cd}**${at ? ` _(at ${at})_` : ''}\n\n`);
         } else {
-            const dot = pool.remainingPct > 50 ? '🟢' : pool.remainingPct > 20 ? '🟡' : '🔴';
+            const dot = pool.remainingPct > 50 ? '✅️' : pool.remainingPct > 20 ? '🔥' : '🔴';
             const bar = visualBar(pool.remainingPct);
             md.appendMarkdown(`${dot} **${pool.label}** ${bar} ${pool.remainingPct}%\n\n`);
         }
@@ -318,7 +316,7 @@ function renderStatusBar(ctx: vscode.ExtensionContext) {
                 const cd = m.resetAt ? formatCountdown(m.resetAt) : '?';
                 md.appendMarkdown(`&nbsp;&nbsp;&nbsp;⛔ ${m.modelName} — resets in **${cd}**\n\n`);
             } else {
-                const d = m.remainingPct > 50 ? '🟢' : m.remainingPct > 20 ? '🟡' : '🔴';
+                const d = m.remainingPct > 50 ? '✅️' : m.remainingPct > 20 ? '🔥' : '🔴';
                 md.appendMarkdown(`&nbsp;&nbsp;&nbsp;${d} ${m.modelName} — ${m.remainingPct}%\n\n`);
             }
         }
@@ -352,7 +350,7 @@ function visualBar(pct: number): string {
 // ── Click popup ───────────────────────────────────────────────────────────────
 
 function poolDot(pool: QuotaPool): string {
-    return pool.exhausted ? '⛔' : pool.remainingPct > 50 ? '🟢' : pool.remainingPct > 20 ? '🟡' : '🔴';
+    return pool.exhausted ? '⛔' : pool.remainingPct > 50 ? '✅️' : pool.remainingPct > 20 ? '🔥' : '🔴';
 }
 
 function formatTime(ts: number, clock: '12h' | '24h'): string {
@@ -418,7 +416,7 @@ function showQuotaPopup(ctx: vscode.ExtensionContext, tree: AccountTreeProvider)
     items.push({ label: `$(pulse) Smart Polling`, description: s.smartPolling ? 'On  ●' : 'Disabled  ●', _action: 'toggle:polling' });
 
     vscode.window.showQuickPick(items, {
-        title: 'Antigravity Limit Tracker',
+        title: 'Quota Limit Tracker',
         placeHolder: 'Status & settings',
         matchOnDescription: true,
     }).then(async picked => {
@@ -426,11 +424,11 @@ function showQuotaPopup(ctx: vscode.ExtensionContext, tree: AccountTreeProvider)
         const p = picked as Item;
         switch (p._action) {
             case 'refresh': vscode.commands.executeCommand('antigravity-ai-quota.refresh'); break;
-            case 'panel':   vscode.commands.executeCommand('ai-quota-accounts.focus'); break;
-            case 'toggle:display':  await saveSetting(ctx, 'display', s.display === 'compact' ? 'full' : 'compact'); renderStatusBar(ctx); showQuotaPopup(ctx, tree); break;
-            case 'toggle:clock':    await saveSetting(ctx, 'clock', s.clock === '12h' ? '24h' : '12h'); showQuotaPopup(ctx, tree); break;
+            case 'panel': vscode.commands.executeCommand('ai-quota-accounts.focus'); break;
+            case 'toggle:display': await saveSetting(ctx, 'display', s.display === 'compact' ? 'full' : 'compact'); renderStatusBar(ctx); showQuotaPopup(ctx, tree); break;
+            case 'toggle:clock': await saveSetting(ctx, 'clock', s.clock === '12h' ? '24h' : '12h'); showQuotaPopup(ctx, tree); break;
             case 'toggle:resetBar': await saveSetting(ctx, 'showResetInBar', !s.showResetInBar); renderStatusBar(ctx); showQuotaPopup(ctx, tree); break;
-            case 'toggle:polling':  await saveSetting(ctx, 'smartPolling', !s.smartPolling); showQuotaPopup(ctx, tree); break;
+            case 'toggle:polling': await saveSetting(ctx, 'smartPolling', !s.smartPolling); showQuotaPopup(ctx, tree); break;
         }
     });
 }
@@ -441,49 +439,6 @@ function registerCommands(ctx: vscode.ExtensionContext, tree: AccountTreeProvide
 
     ctx.subscriptions.push(vscode.commands.registerCommand('antigravity-ai-quota.showQuotaStatus', () => {
         showQuotaPopup(ctx, tree);
-    }));
-
-    ctx.subscriptions.push(vscode.commands.registerCommand('antigravity-ai-quota.refresh', async () => {
-        statusBarItem.text = '$(sync~spin) AI';
-        processInfo = null;
-        await poll(ctx, tree);
-    }));
-
-    ctx.subscriptions.push(vscode.commands.registerCommand('antigravity-ai-quota.setToken', async () => {
-        const email = await vscode.window.showInputBox({
-            prompt: 'Enter your Google account email used in Antigravity',
-            placeHolder: 'user@gmail.com',
-            ignoreFocusOut: true,
-        });
-        if (!email) { return; }
-        let accounts: Account[] = ctx.globalState.get('ai_accounts') || [];
-        if (accounts.find(a => a.email === email)) {
-            vscode.window.showWarningMessage(`${email} already exists.`); return;
-        }
-        accounts.push({ id: `acct_${Date.now()}`, email, isActive: accounts.length === 0, pools: [] });
-        await ctx.globalState.update('ai_accounts', accounts);
-        tree.refresh();
-        vscode.window.showInformationMessage(`Added ${email}. Quota data will appear after next poll.`);
-    }));
-
-    ctx.subscriptions.push(vscode.commands.registerCommand('antigravity-ai-quota.markQuotaHit', async () => {
-        let accounts: Account[] = ctx.globalState.get('ai_accounts') || [];
-        const active = accounts.find(a => a.isActive);
-        if (!active) { vscode.window.showErrorMessage('No active account.'); return; }
-        const available = active.pools.filter(p => !p.exhausted);
-        if (available.length === 0) { vscode.window.showWarningMessage('All pools already exhausted.'); return; }
-        const picks = [
-            { label: '⚡ All', description: 'Mark all exhausted' },
-            ...available.map(p => ({ label: p.label, description: `${p.remainingPct}% remaining` })),
-        ];
-        const picked = await vscode.window.showQuickPick(picks, { placeHolder: `Which pool hit its limit on ${active.email}?` });
-        if (!picked) { return; }
-        const resetAt = Date.now() + 24 * 3_600_000;
-        const toMark = picked.label === '⚡ All' ? available : available.filter(p => p.label === picked.label);
-        toMark.forEach(p => { p.exhausted = true; p.remainingPct = 0; p.resetAt = resetAt; p.models.forEach(m => { m.exhausted = true; m.remainingPct = 0; m.resetAt = resetAt; }); });
-        await ctx.globalState.update('ai_accounts', accounts);
-        tree.refresh(); renderStatusBar(ctx);
-        vscode.window.showInformationMessage('Marked. Will auto-update on next API poll.');
     }));
 
     ctx.subscriptions.push(vscode.commands.registerCommand('antigravity-ai-quota.deleteAccount', async (item?: FlatTreeItem) => {
@@ -502,24 +457,10 @@ function registerCommands(ctx: vscode.ExtensionContext, tree: AccountTreeProvide
         }
     }));
 
-    ctx.subscriptions.push(vscode.commands.registerCommand('antigravity-ai-quota.clearState', async () => {
-        await ctx.globalState.update('ai_accounts', undefined);
-        await ctx.globalState.update('_version', '4');
-        notifiedResets.clear();
-        tree.refresh(); renderStatusBar(ctx);
-        vscode.window.showInformationMessage('All accounts cleared.');
-    }));
-
-    ctx.subscriptions.push(vscode.commands.registerCommand('antigravity-ai-quota.simulateRequest', async () => {
-        let accounts: Account[] = ctx.globalState.get('ai_accounts') || [];
-        const active = accounts.find(a => a.isActive);
-        if (!active || active.pools.length === 0) { vscode.window.showErrorMessage('No active account with data.'); return; }
-        const p = active.pools[0];
-        p.exhausted = true; p.remainingPct = 0; p.resetAt = Date.now() + 60_000;
-        p.models.forEach(m => { m.exhausted = true; m.remainingPct = 0; m.resetAt = Date.now() + 60_000; });
-        await ctx.globalState.update('ai_accounts', accounts);
-        tree.refresh(); renderStatusBar(ctx);
-        vscode.window.showWarningMessage(`[TEST] ${p.label} exhausted. Resets in 60s.`);
+    ctx.subscriptions.push(vscode.commands.registerCommand('antigravity-ai-quota.refresh', async () => {
+        statusBarItem.text = '$(sync~spin) AI';
+        processInfo = null;
+        await poll(ctx, tree, true);
     }));
 }
 
@@ -660,7 +601,7 @@ class FlatTreeItem extends vscode.TreeItem {
 class AccountTreeProvider implements vscode.TreeDataProvider<FlatTreeItem> {
     private _onChange = new vscode.EventEmitter<FlatTreeItem | undefined | void>();
     readonly onDidChangeTreeData = this._onChange.event;
-    constructor(private ctx: vscode.ExtensionContext) {}
+    constructor(private ctx: vscode.ExtensionContext) { }
     refresh() { this._onChange.fire(); }
     getTreeItem(e: FlatTreeItem) { return e; }
 

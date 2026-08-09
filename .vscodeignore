@@ -12,3 +12,12 @@ vsc-extension-quickstart.md
 **/*.map
 **/*.ts
 **/.vscode-test.*
+*.vsix
+*.ps1
+*.vscdb
+PUBLISHING.md
+*.md
+!README.md
+!CHANGELOG.md
+
+

@@ -1,14 +1,23 @@
 {
-  "name": "antigravity-limit-tracker",
-  "publisher": "nasir",
-  "displayName": "Antigravity Limit Tracker",
-  "description": "Track your Antigravity AI model quota limits, usage, and reset times with live status bar updates, countdown timers, and reset notifications.",
+  "name": "ai-quota-limit-tracker",
+  "publisher": "nasirktk",
+  "displayName": "Quota Limit Tracker for Antigravity",
+  "description": "Track your AI model quota limits, usage, and reset times with live status bar updates, countdown timers, and reset notifications.",
   "version": "0.0.2",
   "engines": {
     "vscode": "^1.100.0"
   },
   "categories": [
+    "Productivity",
     "Other"
+  ],
+  "keywords": [
+    "quota",
+    "limit",
+    "rate-limit",
+    "status-bar",
+    "ai",
+    "tracker"
   ],
   "activationEvents": [
     "onStartupFinished"
@@ -21,22 +30,6 @@
         "title": "AI Quota: Show Status"
       },
       {
-        "command": "antigravity-ai-quota.setToken",
-        "title": "AI Quota: Add Account"
-      },
-      {
-        "command": "antigravity-ai-quota.markQuotaHit",
-        "title": "AI Quota: Mark Quota Hit"
-      },
-      {
-        "command": "antigravity-ai-quota.simulateRequest",
-        "title": "AI Quota: Simulate Quota Hit (Test)"
-      },
-      {
-        "command": "antigravity-ai-quota.clearState",
-        "title": "AI Quota: Clear All Accounts"
-      },
-      {
         "command": "antigravity-ai-quota.deleteAccount",
         "title": "Remove Account",
         "icon": "$(trash)"
@@ -46,7 +39,7 @@
       "activitybar": [
         {
           "id": "ai-quota-sidebar",
-          "title": "AI Quotas",
+          "title": "Quota Limit Tracker",
           "icon": "resources/icon.svg"
         }
       ]
@@ -55,7 +48,7 @@
       "ai-quota-sidebar": [
         {
           "id": "ai-quota-accounts",
-          "name": "My Accounts",
+          "name": "Quota Limit Tracker",
           "icon": "resources/icon.svg"
         }
       ]
@@ -65,7 +58,7 @@
         {
           "command": "antigravity-ai-quota.deleteAccount",
           "when": "view == ai-quota-accounts && viewItem == prevAccount",
-          "group": "inline@1"
+          "group": "inline@2"
         }
       ]
     }
@@ -111,3 +104,4 @@
   "homepage": "https://github.com/nasirktk/antigravity-limit-tracker#readme",
   "license": "MIT"
 }
+
