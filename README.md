@@ -1,118 +1,93 @@
 # Quota Limit Tracker for Antigravity
 
-**100% local and private.** A lightweight status bar extension that monitors your Antigravity AI model quota at a glance — no external network calls, no OAuth flows, no background processes.
+A lightweight status bar and sidebar extension that monitors your AI model quota at a glance — no external network calls, no OAuth flows, no background daemons.
 
 ---
 
-<<<<<<< HEAD
 ## Features
-=======
-## Antigravity Limit Tracker in action
 
-> <img width="450" height="418" alt="image" src="https://github.com/user-attachments/assets/bbd9742a-b812-4b2e-aae9-d6cbb3cea3c8" />
-
->>>>>>> 8584da5697e8daf3c07bf46ecfdf303394d56529
-
-Hover for a rich Markdown tooltip with per-pool progress bars, model breakdown, and reset timers. Click for a quick-access options menu.
+- **Live Status Bar Updates** — Per-pool quota health (✅ / 🟡 / 🔴 / ⛔) always visible at a glance.
+- **Accurate Countdown Timers** — Real-time countdowns with second precision; displays in days and hours (`1d 4h`) for timers over 24 hours.
+- **Instant Reset Notifications** — Desktop notifications right when an exhausted quota resets to 0s.
+- **Sidebar Activity Bar Panel** — Detailed model breakdown, progress bars, and historical quota monitoring with reset badges.
+- **Multi-Account Support** — Automatically tracks accounts and immediately refreshes when switching between accounts.
+- **Local Architecture** — Operates entirely on your workstation without remote server dependencies.
 
 ---
 
 ## Why Quota Limit Tracker?
 
-Antigravity already shows your quota in the settings panel, but it requires several clicks to access. This extension puts it in your **status bar** so you always see it at a glance — per pool, per model, in one glance.
-
-Track your AI model quota limits, live usage, and reset times with:
-- Live status bar updates
-- Countdown timers for resets
-- Reset notifications
-- Multi-account support with instant switching
+Antigravity already tracks your quota, but viewing it requires opening the settings panel. This extension places your quota status directly in your **status bar** and **sidebar** so you always know your remaining capacity per model pool in one glance.
 
 ---
 
-## Privacy First
+## Privacy & Security
 
-Everything runs **100% on your machine**. The extension reads quota data from the Antigravity process already running locally. **No requests ever leave localhost.**
+Everything runs locally on your workstation. The extension connects directly to the local language server process for status metrics.
 
-- ✅ No internet requests — every call stays on `127.0.0.1`
-- ✅ No Google authentication, no OAuth, no tokens stored, no login required
-- ✅ No data sent to any server — your usage patterns stay private
-- ✅ No special permissions, no filesystem access, no telemetry
-
----
-
-## Lightweight
-
-A minimal extension — source compiled to a few plain JavaScript files.
-
-- **Zero runtime dependencies** beyond the VS Code API
-- **Activates in milliseconds**
-- **Smart polling** — refreshes every 30 seconds while VS Code is focused, pauses entirely when you switch away
-- No bundled webviews, no CSS frameworks, no localization files
+- ✅ **No external internet requests** — all metrics remain internal to the device
+- ✅ **No third-party authentication** — no credentials sent to any cloud server
+- ✅ **No telemetry or analytics tracking** — private by design
+- ✅ **No filesystem access required**
 
 ---
 
-## Clear at a Glance
+## Quota Indicators
 
-Each model pool gets a health indicator directly in the status bar:
+Each model pool receives a health indicator in the status bar and sidebar:
 
-| Icon | Status | Remaining |
-|------|--------|-----------|
-<<<<<<< HEAD
-| ✅️ | Healthy | > 50% |
-| 🔥 | Low | 20% – 50% |
-=======
+| Icon | Status | Remaining Quota |
+|:----:|:------:|:----------------|
 | ✅ | Healthy | > 50% |
 | 🟡 | Low | 20% – 50% |
->>>>>>> 8584da5697e8daf3c07bf46ecfdf303394d56529
 | 🔴 | Critical | < 20% |
-| ⛔ | Exhausted | 0% (countdown to reset) |
+| ⛔ | Exhausted | 0% (shows live countdown to reset) |
 
 ---
 
-## Per-Pool Quota Tracking
+## Model Pools
 
-Antigravity groups AI models into independent quota pools, each resetting on its own schedule. Each pool is tracked independently:
+Antigravity groups AI models into independent quota pools, each resetting on its own schedule:
 
-| Label | Pool |
-|-------|------|
-| Gemini | Gemini models |
-| Claude / GPT | Claude & GPT models |
+| Label | Models |
+|:------|:-------|
+| **Gemini** | Gemini Flash, Pro, and related models |
+| **Claude / GPT** | Claude Sonnet, Opus, GPT-4o, and related models |
 
 ---
 
 ## How It Works
 
-1. **Process detection** — scans for the running Antigravity process
-2. **Token extraction** — reads the CSRF token from local process arguments
-3. **Port discovery** — finds the correct local API port
-4. **Local API call** — queries `http://127.0.0.1:{port}` locally
-5. **Display** — groups models by pool, updates the status bar every 30 seconds
+1. **Service Discovery** — Identifies the active local language server service.
+2. **Local Protocol Request** — Queries quota metrics directly from the service endpoint.
+3. **Display & Notifications** — Calculates pool capacity, updates status bar and sidebar view, and alerts you when limits reset.
 
 ---
 
 ## Commands
 
 | Command | Title | Description |
-|---------|-------|-------------|
-| `antigravity-ai-quota.showQuotaStatus` | `AI Quota: Show Status` | Open the status & options popup |
-| `antigravity-ai-quota.deleteAccount` | `Remove Account` | Remove an account from sidebar history |
+|:--------|:------|:------------|
+| `antigravity-ai-quota.showQuotaStatus` | `AI Quota: Show Status` | Open status menu and quick settings |
+| `antigravity-ai-quota.refresh` | `AI Quota: Refresh Quota` | Manually poll and update quota status |
+| `antigravity-ai-quota.clearResetBadge` | `AI Quota: Clear Reset Notifications` | Clear reset notification badge in sidebar |
+| `antigravity-ai-quota.deleteAccount` | `Remove Account` | Remove an inactive account from sidebar history |
 
 ---
 
 ## Configuration
 
-This extension provides settings accessible via the status bar menu:
+Customizable via VS Code Settings or via the Status Bar QuickPick menu:
 
 | Setting | Default | Description |
-|---------|---------|-------------|
-| `display` | `compact` | Status bar density: `compact` or `full` |
-| `clock` | `12h` | Clock format for reset times: `12h` or `24h` |
-| `showResetInBar` | `off` | Show countdown next to exhausted pools in status bar |
-| `smartPolling` | `on` | Pause polling when VS Code loses window focus |
+|:--------|:-------:|:------------|
+| `aiQuota.display` | `compact` | Status bar density: `compact` (% only) or `full` (label + %) |
+| `aiQuota.clock` | `12h` | Clock format for reset timestamps (`12h` or `24h`) |
+| `aiQuota.showResetInBar` | `false` | Show countdown timer directly next to exhausted pools in status bar |
+| `aiQuota.smartPolling` | `true` | Pause polling when VS Code loses window focus to conserve CPU |
 
 ---
 
 ## License
 
 [MIT](LICENSE) © Nasir Iqbal
-

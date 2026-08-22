@@ -1,9 +1,8 @@
-import { exec } from 'child_process';
+import { execFile } from 'child_process';
 import { promisify } from 'util';
 import * as http from 'http';
-import * as https from 'https';
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 export interface ProcessInfo {
     port: number;
@@ -12,8 +11,9 @@ export interface ProcessInfo {
 
 export async function findAntigravityProcess(): Promise<ProcessInfo | null> {
     try {
-        const { stdout } = await execAsync(
-            `powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \\"name='language_server_windows_x64.exe'\\" | Select-Object ProcessId,CommandLine | ConvertTo-Json"`
+        const { stdout } = await execFileAsync(
+            'powershell.exe',
+            ['-NoProfile', '-NonInteractive', '-Command', 'Get-CimInstance Win32_Process -Filter "name=\'language_server_windows_x64.exe\'" | Select-Object ProcessId,CommandLine | ConvertTo-Json']
         );
         if (!stdout.trim()) { return null; }
 
@@ -38,8 +38,9 @@ export async function findAntigravityProcess(): Promise<ProcessInfo | null> {
         const csrfToken = tokenMatch[1];
 
         // Get listening ports for this PID
-        const { stdout: portOut } = await execAsync(
-            `powershell -NoProfile -Command "Get-NetTCPConnection -OwningProcess ${pid} -State Listen | Select-Object -ExpandProperty LocalPort | ConvertTo-Json"`
+        const { stdout: portOut } = await execFileAsync(
+            'powershell.exe',
+            ['-NoProfile', '-NonInteractive', '-Command', `Get-NetTCPConnection -OwningProcess ${pid} -State Listen | Select-Object -ExpandProperty LocalPort | ConvertTo-Json`]
         );
         let ports: number[] = [];
         try {

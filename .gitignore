@@ -3,6 +3,7 @@ dist
 node_modules
 .vscode-test/
 *.vsix
+!antigravity-limit-tracker-0.0.3.vsix
 state.vscdb
 state.vscdb-journal
 image.png

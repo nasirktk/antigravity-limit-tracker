@@ -19,5 +19,7 @@ PUBLISHING.md
 *.md
 !README.md
 !CHANGELOG.md
-
-
+image.png
+*.png
+!resources/icon.png
+**/*.svg

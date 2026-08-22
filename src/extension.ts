@@ -1,6 +1,4 @@
 import * as vscode from 'vscode';
-import * as fs from 'fs';
-import * as path from 'path';
 import { findAntigravityProcess, fetchUserStatus, ProcessInfo } from './process-finder';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -36,13 +34,26 @@ const DEFAULT_SETTINGS: Settings = {
 };
 
 function getSettings(ctx: vscode.ExtensionContext): Settings {
-    return { ...DEFAULT_SETTINGS, ...ctx.globalState.get<Partial<Settings>>('ai_settings') };
+    const config = vscode.workspace.getConfiguration('aiQuota');
+    const stateSettings = ctx.globalState.get<Partial<Settings>>('ai_settings') || {};
+    return {
+        display: config.get<'compact' | 'full'>('display') ?? stateSettings.display ?? DEFAULT_SETTINGS.display,
+        showResetInBar: config.get<boolean>('showResetInBar') ?? stateSettings.showResetInBar ?? DEFAULT_SETTINGS.showResetInBar,
+        smartPolling: config.get<boolean>('smartPolling') ?? stateSettings.smartPolling ?? DEFAULT_SETTINGS.smartPolling,
+        clock: config.get<'12h' | '24h'>('clock') ?? stateSettings.clock ?? DEFAULT_SETTINGS.clock,
+    };
 }
 
 async function saveSetting<K extends keyof Settings>(ctx: vscode.ExtensionContext, key: K, value: Settings[K]) {
     const s = getSettings(ctx);
     s[key] = value;
     await ctx.globalState.update('ai_settings', s);
+    const config = vscode.workspace.getConfiguration('aiQuota');
+    try {
+        await config.update(key, value, vscode.ConfigurationTarget.Global);
+    } catch {
+        // Fallback silently if configuration update is not supported in environment
+    }
 }
 
 interface Account {
@@ -56,20 +67,23 @@ interface Account {
 // ── Globals ───────────────────────────────────────────────────────────────────
 
 let statusBarItem: vscode.StatusBarItem;
+let treeView: vscode.TreeView<FlatTreeItem> | undefined;
 let processInfo: ProcessInfo | null = null;
 let pollingTimer: ReturnType<typeof setInterval> | undefined;
 let countdownTimer: ReturnType<typeof setInterval> | undefined;
 let notifiedResets = new Set<string>();
+let resetAccounts = new Set<string>();
 let lastPollTime: number | undefined;
+let lastActiveEmail: string | undefined;
 
 // ── Activate ──────────────────────────────────────────────────────────────────
 
 export async function activate(ctx: vscode.ExtensionContext) {
     // Clear any stale state from old extension versions
     const version = ctx.globalState.get<string>('_version');
-    if (version !== '4') {
+    if (version !== '5') {
         await ctx.globalState.update('ai_accounts', undefined);
-        await ctx.globalState.update('_version', '4');
+        await ctx.globalState.update('_version', '5');
     }
 
     statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
@@ -79,19 +93,39 @@ export async function activate(ctx: vscode.ExtensionContext) {
     ctx.subscriptions.push(statusBarItem);
 
     const tree = new AccountTreeProvider(ctx);
-    vscode.window.registerTreeDataProvider('ai-quota-accounts', tree);
+    treeView = vscode.window.createTreeView('ai-quota-accounts', {
+        treeDataProvider: tree,
+        showCollapseAll: true,
+    });
+    ctx.subscriptions.push(treeView);
 
     registerCommands(ctx, tree);
 
-    // 1s countdown ticker
-    countdownTimer = setInterval(() => renderStatusBar(ctx), 1000);
+    // 1s countdown ticker: update status bar and detect 0s resets immediately
+    countdownTimer = setInterval(() => {
+        checkResets(ctx, tree);
+        renderStatusBar(ctx);
+    }, 1000);
     ctx.subscriptions.push({ dispose: () => clearInterval(countdownTimer) });
 
     // Smart polling: pause on blur, resume on focus
     ctx.subscriptions.push(vscode.window.onDidChangeWindowState(s => {
         if (!getSettings(ctx).smartPolling) { return; }
-        if (s.focused) { poll(ctx, tree); startPolling(ctx, tree); }
-        else { stopPolling(); }
+        if (s.focused) {
+            poll(ctx, tree);
+            startPolling(ctx, tree);
+        } else {
+            stopPolling();
+        }
+    }));
+
+    // Detect changes when editor focus changes (debounced check for account switches)
+    let switchDebounce: ReturnType<typeof setTimeout> | undefined;
+    ctx.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(() => {
+        if (switchDebounce) { clearTimeout(switchDebounce); }
+        switchDebounce = setTimeout(() => {
+            poll(ctx, tree);
+        }, 2000);
     }));
 
     // Boot
@@ -102,7 +136,9 @@ export async function activate(ctx: vscode.ExtensionContext) {
 
 export function deactivate() {
     stopPolling();
-    clearInterval(countdownTimer);
+    if (countdownTimer) {
+        clearInterval(countdownTimer);
+    }
 }
 
 // ── Process ───────────────────────────────────────────────────────────────────
@@ -119,7 +155,10 @@ function startPolling(ctx: vscode.ExtensionContext, tree: AccountTreeProvider) {
 }
 
 function stopPolling() {
-    if (pollingTimer) { clearInterval(pollingTimer); pollingTimer = undefined; }
+    if (pollingTimer) {
+        clearInterval(pollingTimer);
+        pollingTimer = undefined;
+    }
 }
 
 async function poll(ctx: vscode.ExtensionContext, tree: AccountTreeProvider, forceActive?: boolean) {
@@ -132,6 +171,7 @@ async function poll(ctx: vscode.ExtensionContext, tree: AccountTreeProvider, for
         await mergeApiData(ctx, data, forceActive);
         checkResets(ctx, tree);
         tree.refresh();
+        updateBadge();
         renderStatusBar(ctx);
     } catch {
         processInfo = null;
@@ -147,6 +187,12 @@ async function mergeApiData(ctx: vscode.ExtensionContext, data: any, forceActive
 
     const email = userStatus.email as string | undefined;
     if (!email) { return; }
+
+    // Detect account switch
+    if (lastActiveEmail && lastActiveEmail !== email) {
+        vscode.window.showInformationMessage(`AI Quota: Switched active account to ${email}`);
+    }
+    lastActiveEmail = email;
 
     let accounts: Account[] = ctx.globalState.get('ai_accounts') || [];
 
@@ -180,8 +226,15 @@ async function mergeApiData(ctx: vscode.ExtensionContext, data: any, forceActive
             return { modelName: r.label as string, remainingPct: 100, exhausted: false };
         });
 
-    // Group into pools by (remainingPct + resetAt) — same approach as Antigravity Pulse
+    // Group into pools by (remainingPct + resetAt)
     account.pools = buildPools(apiModels);
+
+    // If active account's quotas are all restored, clear exhausted state in resets
+    if (account.pools.every(p => !p.exhausted)) {
+        for (const p of account.pools) {
+            notifiedResets.delete(`${account.id}:${p.id}`);
+        }
+    }
 
     await ctx.globalState.update('ai_accounts', accounts);
 }
@@ -234,22 +287,45 @@ function derivePoolLabel(models: ModelQuota[], totalPools: number): { id: string
     return { id: 'other', label: 'Other' };
 }
 
-// ── Reset checker ─────────────────────────────────────────────────────────────
+// ── Reset checker & Badge ─────────────────────────────────────────────────────
+
+function updateBadge() {
+    if (!treeView) { return; }
+    const count = resetAccounts.size;
+    if (count > 0) {
+        treeView.badge = {
+            value: count,
+            tooltip: `${count} account${count > 1 ? 's' : ''} quota reset`,
+        };
+    } else {
+        treeView.badge = undefined;
+    }
+}
 
 function checkResets(ctx: vscode.ExtensionContext, tree: AccountTreeProvider) {
     const accounts: Account[] = ctx.globalState.get('ai_accounts') || [];
     const now = Date.now();
+    let newlyResetCount = 0;
 
     for (const acc of accounts) {
         for (const pool of acc.pools) {
             const key = `${acc.id}:${pool.id}`;
             if (pool.exhausted && pool.resetAt && now >= pool.resetAt && !notifiedResets.has(key)) {
                 notifiedResets.add(key);
+                resetAccounts.add(acc.email);
+                newlyResetCount++;
                 vscode.window.showInformationMessage(`🎉 ${acc.email} — ${pool.label} quota has reset!`);
             } else if (!pool.exhausted) {
-                notifiedResets.delete(`${acc.id}:${pool.id}`);
+                notifiedResets.delete(key);
             }
         }
+    }
+
+    if (newlyResetCount > 0) {
+        updateBadge();
+        tree.refresh();
+        // Trigger a background poll to fetch the newly available quota numbers
+        poll(ctx, tree);
     }
 }
 
@@ -273,7 +349,7 @@ function renderStatusBar(ctx: vscode.ExtensionContext) {
             const cd = (s.showResetInBar && pool.resetAt) ? ` ${formatCountdown(pool.resetAt)}` : '';
             return s.display === 'compact' ? `⛔${cd}` : `⛔ ${pool.label}${cd}`;
         }
-        const dot = pool.remainingPct > 50 ? '✅️' : pool.remainingPct > 20 ? '🔥' : '🔴';
+        const dot = pool.remainingPct > 50 ? '✅' : pool.remainingPct > 20 ? '🟡' : '🔴';
         return s.display === 'compact' ? `${dot} ${pool.remainingPct}%` : `${dot} ${pool.label} ${pool.remainingPct}%`;
     });
     statusBarItem.text = segments.join('  ');
@@ -306,7 +382,7 @@ function renderStatusBar(ctx: vscode.ExtensionContext) {
             const at = pool.resetAt ? new Date(pool.resetAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
             md.appendMarkdown(`⛔ **${pool.label}** — Limit hit, resets in **${cd}**${at ? ` _(at ${at})_` : ''}\n\n`);
         } else {
-            const dot = pool.remainingPct > 50 ? '✅️' : pool.remainingPct > 20 ? '🔥' : '🔴';
+            const dot = pool.remainingPct > 50 ? '✅' : pool.remainingPct > 20 ? '🟡' : '🔴';
             const bar = visualBar(pool.remainingPct);
             md.appendMarkdown(`${dot} **${pool.label}** ${bar} ${pool.remainingPct}%\n\n`);
         }
@@ -316,7 +392,7 @@ function renderStatusBar(ctx: vscode.ExtensionContext) {
                 const cd = m.resetAt ? formatCountdown(m.resetAt) : '?';
                 md.appendMarkdown(`&nbsp;&nbsp;&nbsp;⛔ ${m.modelName} — resets in **${cd}**\n\n`);
             } else {
-                const d = m.remainingPct > 50 ? '✅️' : m.remainingPct > 20 ? '🔥' : '🔴';
+                const d = m.remainingPct > 50 ? '✅' : m.remainingPct > 20 ? '🟡' : '🔴';
                 md.appendMarkdown(`&nbsp;&nbsp;&nbsp;${d} ${m.modelName} — ${m.remainingPct}%\n\n`);
             }
         }
@@ -338,7 +414,7 @@ function renderStatusBar(ctx: vscode.ExtensionContext) {
         otherPools.forEach(renderPoolMd);
     }
 
-    md.appendMarkdown('\n---\n_Click for details_');
+    md.appendMarkdown('\n---\n_Click for details & settings_');
     statusBarItem.tooltip = md;
 }
 
@@ -350,7 +426,7 @@ function visualBar(pct: number): string {
 // ── Click popup ───────────────────────────────────────────────────────────────
 
 function poolDot(pool: QuotaPool): string {
-    return pool.exhausted ? '⛔' : pool.remainingPct > 50 ? '✅️' : pool.remainingPct > 20 ? '🔥' : '🔴';
+    return pool.exhausted ? '⛔' : pool.remainingPct > 50 ? '✅' : pool.remainingPct > 20 ? '🟡' : '🔴';
 }
 
 function formatTime(ts: number, clock: '12h' | '24h'): string {
@@ -400,7 +476,6 @@ function showQuotaPopup(ctx: vscode.ExtensionContext, tree: AccountTreeProvider)
                     ? `${dot} ${p.label} resets ${p.resetAt ? formatCountdown(p.resetAt) : '?'}`
                     : `${dot} ${p.label} ${p.remainingPct}%`;
             }).join('   ');
-            // Informational only — no click action. Manage/remove accounts from the side panel.
             items.push({ label: acc.email, description: poolSummary });
         }
     }
@@ -409,6 +484,7 @@ function showQuotaPopup(ctx: vscode.ExtensionContext, tree: AccountTreeProvider)
     const lastPoll = lastPollTime ? formatTime(lastPollTime, s.clock) : 'never';
     items.push({ label: '', kind: vscode.QuickPickItemKind.Separator });
     items.push({ label: `$(sync) Refresh Quota`, description: `last: ${lastPoll}`, _action: 'refresh' });
+    items.push({ label: `$(check-all) Clear Reset Notifications`, description: `${resetAccounts.size} active`, _action: 'clearBadge' });
     items.push({ label: `$(layout-sidebar-left) Open AI Monitor Panel`, _action: 'panel' });
     items.push({ label: `$(symbol-enum) Display`, description: s.display === 'compact' ? 'Compact  ●' : 'Full  ●', _action: 'toggle:display' });
     items.push({ label: `$(clock) Clock`, description: s.clock === '12h' ? '12h  ●' : '24h  ●', _action: 'toggle:clock' });
@@ -424,6 +500,7 @@ function showQuotaPopup(ctx: vscode.ExtensionContext, tree: AccountTreeProvider)
         const p = picked as Item;
         switch (p._action) {
             case 'refresh': vscode.commands.executeCommand('antigravity-ai-quota.refresh'); break;
+            case 'clearBadge': vscode.commands.executeCommand('antigravity-ai-quota.clearResetBadge'); break;
             case 'panel': vscode.commands.executeCommand('ai-quota-accounts.focus'); break;
             case 'toggle:display': await saveSetting(ctx, 'display', s.display === 'compact' ? 'full' : 'compact'); renderStatusBar(ctx); showQuotaPopup(ctx, tree); break;
             case 'toggle:clock': await saveSetting(ctx, 'clock', s.clock === '12h' ? '24h' : '12h'); showQuotaPopup(ctx, tree); break;
@@ -441,6 +518,19 @@ function registerCommands(ctx: vscode.ExtensionContext, tree: AccountTreeProvide
         showQuotaPopup(ctx, tree);
     }));
 
+    ctx.subscriptions.push(vscode.commands.registerCommand('antigravity-ai-quota.refresh', async () => {
+        statusBarItem.text = '$(sync~spin) AI';
+        processInfo = null;
+        await poll(ctx, tree, true);
+        vscode.window.showInformationMessage('AI Quota refreshed');
+    }));
+
+    ctx.subscriptions.push(vscode.commands.registerCommand('antigravity-ai-quota.clearResetBadge', () => {
+        resetAccounts.clear();
+        updateBadge();
+        tree.refresh();
+    }));
+
     ctx.subscriptions.push(vscode.commands.registerCommand('antigravity-ai-quota.deleteAccount', async (item?: FlatTreeItem) => {
         const accounts: Account[] = ctx.globalState.get('ai_accounts') || [];
         let targetId: string | undefined;
@@ -453,14 +543,10 @@ function registerCommands(ctx: vscode.ExtensionContext, tree: AccountTreeProvide
         );
         if (confirm === 'Remove') {
             await ctx.globalState.update('ai_accounts', accounts.filter(a => a.id !== targetId));
+            resetAccounts.delete(target.email);
+            updateBadge();
             tree.refresh();
         }
-    }));
-
-    ctx.subscriptions.push(vscode.commands.registerCommand('antigravity-ai-quota.refresh', async () => {
-        statusBarItem.text = '$(sync~spin) AI';
-        processInfo = null;
-        await poll(ctx, tree, true);
     }));
 }
 
@@ -468,11 +554,20 @@ function registerCommands(ctx: vscode.ExtensionContext, tree: AccountTreeProvide
 
 function formatCountdown(resetAt: number): string {
     const secs = Math.max(0, Math.ceil((resetAt - Date.now()) / 1000));
-    const h = Math.floor(secs / 3600);
+    const d = Math.floor(secs / 86400);
+    const h = Math.floor((secs % 86400) / 3600);
     const m = Math.floor((secs % 3600) / 60);
     const s = secs % 60;
-    if (h > 0) { return `${h}h ${m}m`; }
-    if (m > 0) { return `${m}m ${s}s`; }
+
+    if (d > 0) {
+        return h > 0 ? `${d}d ${h}h` : `${d}d`;
+    }
+    if (h > 0) {
+        return `${h}h ${m}m`;
+    }
+    if (m > 0) {
+        return `${m}m ${s}s`;
+    }
     return `${s}s`;
 }
 
@@ -486,21 +581,10 @@ function timeAgo(ts: number): string {
 }
 
 // ── Tree View ─────────────────────────────────────────────────────────────────
-// Layout:
-//  ACTIVE ACCOUNT (header, not collapsible)
-//    email@gmail.com
-//    Last updated: 2 mins ago
-//    ── Gemini  ████████░░ 80%
-//       Gemini 3.5 Flash (Medium)  80%
-//       Gemini 3.1 Pro (Low)       80%
-//    ── Claude/GPT  ⛔ resets in 2h 15m
-//       Claude Sonnet 4.6          ⛔ 2h 15m
-//  PREVIOUS ACCOUNTS (only shown if any have exhausted pools)
-//    account2@gmail.com  — last seen 3h ago
-//      ⛔ Gemini  resets in 1h 30m
 
 type TreeNode =
     | { kind: 'section'; label: string }
+    | { kind: 'accountHeader'; account: Account }
     | { kind: 'info'; label: string; detail?: string }
     | { kind: 'pool'; pool: QuotaPool; account: Account }
     | { kind: 'model'; model: ModelQuota }
@@ -524,6 +608,26 @@ class FlatTreeItem extends vscode.TreeItem {
                 this.contextValue = 'section';
                 break;
 
+            case 'accountHeader': {
+                const acc = node.account;
+                this.label = acc.email;
+                const isReset = resetAccounts.has(acc.email);
+                const hasExhausted = acc.pools.some(p => p.exhausted);
+
+                if (isReset) {
+                    this.iconPath = new vscode.ThemeIcon('pass-filled', new vscode.ThemeColor('testing.iconPassed'));
+                    this.description = '● Quota Reset & Ready!';
+                } else if (!hasExhausted && acc.pools.length > 0) {
+                    this.iconPath = new vscode.ThemeIcon('pass-filled', new vscode.ThemeColor('testing.iconPassed'));
+                    this.description = acc.lastSeen ? `● Ready (${timeAgo(acc.lastSeen)})` : '● Ready';
+                } else {
+                    this.iconPath = new vscode.ThemeIcon('error', new vscode.ThemeColor('testing.iconFailed'));
+                    this.description = '● Quota Limit Hit';
+                }
+                this.contextValue = 'accountHeader';
+                break;
+            }
+
             case 'info':
                 this.label = node.label;
                 this.description = node.detail;
@@ -536,7 +640,7 @@ class FlatTreeItem extends vscode.TreeItem {
                 this.label = p.label;
                 if (p.exhausted) {
                     this.iconPath = new vscode.ThemeIcon('error', new vscode.ThemeColor('testing.iconFailed'));
-                    this.description = p.resetAt ? `⛔  resets in ${formatCountdown(p.resetAt)}` : '⛔  Limit hit';
+                    this.description = p.resetAt ? `⛔ resets in ${formatCountdown(p.resetAt)}` : '⛔ Limit hit';
                 } else {
                     const icon = p.remainingPct > 50 ? 'check' : p.remainingPct > 20 ? 'warning' : 'error';
                     const color = p.remainingPct > 50 ? 'testing.iconPassed' : p.remainingPct > 20 ? 'testing.iconQueued' : 'testing.iconFailed';
@@ -565,14 +669,23 @@ class FlatTreeItem extends vscode.TreeItem {
             case 'prevAccount': {
                 const a = node.account;
                 this.label = a.email;
+                const isReset = resetAccounts.has(a.email);
                 const exhaustedPools = a.pools.filter(p => p.exhausted);
                 const soonest = exhaustedPools.filter(p => p.resetAt).sort((x, y) => (x.resetAt ?? 0) - (y.resetAt ?? 0))[0];
                 const allOk = exhaustedPools.length === 0;
-                this.description = soonest?.resetAt
-                    ? `resets in ${formatCountdown(soonest.resetAt)}`
-                    : allOk ? 'All quotas OK' : '⚠ Exhausted';
-                this.iconPath = new vscode.ThemeIcon('account',
-                    allOk ? new vscode.ThemeColor('testing.iconPassed') : new vscode.ThemeColor('testing.iconFailed'));
+
+                if (isReset) {
+                    this.iconPath = new vscode.ThemeIcon('pass-filled', new vscode.ThemeColor('testing.iconPassed'));
+                    this.description = 'Quota Reset & Ready';
+                } else if (allOk) {
+                    this.iconPath = new vscode.ThemeIcon('account', new vscode.ThemeColor('testing.iconPassed'));
+                    this.description = 'All quotas OK';
+                } else {
+                    this.iconPath = new vscode.ThemeIcon('account', new vscode.ThemeColor('testing.iconFailed'));
+                    this.description = soonest?.resetAt
+                        ? `resets in ${formatCountdown(soonest.resetAt)}`
+                        : '⚠ Exhausted';
+                }
                 this.contextValue = 'prevAccount';
                 break;
             }
@@ -622,7 +735,7 @@ class AccountTreeProvider implements vscode.TreeDataProvider<FlatTreeItem> {
 
             // ── Active account section ──
             nodes.push(new FlatTreeItem({ kind: 'section', label: 'Active Account' }));
-            nodes.push(new FlatTreeItem({ kind: 'info', label: active.email, detail: active.lastSeen ? `Updated ${timeAgo(active.lastSeen)}` : '' }));
+            nodes.push(new FlatTreeItem({ kind: 'accountHeader', account: active }));
 
             if (active.pools.length === 0) {
                 nodes.push(new FlatTreeItem({ kind: 'info', label: 'Loading quota data…' }));

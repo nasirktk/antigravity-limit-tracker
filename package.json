@@ -1,14 +1,14 @@
 {
-  "name": "ai-quota-limit-tracker",
+  "name": "antigravity-limit-tracker",
   "publisher": "nasirktk",
   "displayName": "Quota Limit Tracker for Antigravity",
   "description": "Track your AI model quota limits, usage, and reset times with live status bar updates, countdown timers, and reset notifications.",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "engines": {
     "vscode": "^1.100.0"
   },
   "categories": [
-    "Productivity",
+    "AI",
     "Other"
   ],
   "keywords": [
@@ -19,15 +19,22 @@
     "ai",
     "tracker"
   ],
-  "activationEvents": [
-    "onStartupFinished"
-  ],
   "main": "./dist/extension.js",
   "contributes": {
     "commands": [
       {
         "command": "antigravity-ai-quota.showQuotaStatus",
         "title": "AI Quota: Show Status"
+      },
+      {
+        "command": "antigravity-ai-quota.refresh",
+        "title": "Refresh Quota",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "antigravity-ai-quota.clearResetBadge",
+        "title": "Clear Reset Notifications",
+        "icon": "$(check-all)"
       },
       {
         "command": "antigravity-ai-quota.deleteAccount",
@@ -40,7 +47,7 @@
         {
           "id": "ai-quota-sidebar",
           "title": "Quota Limit Tracker",
-          "icon": "resources/icon.svg"
+          "icon": "resources/icon.png"
         }
       ]
     },
@@ -49,11 +56,23 @@
         {
           "id": "ai-quota-accounts",
           "name": "Quota Limit Tracker",
-          "icon": "resources/icon.svg"
+          "icon": "resources/icon.png"
         }
       ]
     },
     "menus": {
+      "view/title": [
+        {
+          "command": "antigravity-ai-quota.refresh",
+          "when": "view == ai-quota-accounts",
+          "group": "navigation@1"
+        },
+        {
+          "command": "antigravity-ai-quota.clearResetBadge",
+          "when": "view == ai-quota-accounts",
+          "group": "navigation@2"
+        }
+      ],
       "view/item/context": [
         {
           "command": "antigravity-ai-quota.deleteAccount",
@@ -61,6 +80,39 @@
           "group": "inline@2"
         }
       ]
+    },
+    "configuration": {
+      "title": "Quota Limit Tracker",
+      "properties": {
+        "aiQuota.display": {
+          "type": "string",
+          "enum": [
+            "compact",
+            "full"
+          ],
+          "default": "compact",
+          "description": "Status bar density: compact (percentage only) or full (model label + percentage)."
+        },
+        "aiQuota.showResetInBar": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show live countdown timer directly in the status bar when quota is exhausted."
+        },
+        "aiQuota.smartPolling": {
+          "type": "boolean",
+          "default": true,
+          "description": "Pause polling when VS Code window loses focus to save resources."
+        },
+        "aiQuota.clock": {
+          "type": "string",
+          "enum": [
+            "12h",
+            "24h"
+          ],
+          "default": "12h",
+          "description": "Clock format for reset times (12h or 24h)."
+        }
+      }
     }
   },
   "scripts": {
